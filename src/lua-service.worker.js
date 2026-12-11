@@ -1,7 +1,12 @@
 import { analyzeLua, createCompletionItems, summarizeLuaAnalysis } from './lua-analysis-core'
-import { validateLuaSource } from './lua-validate'
 
 const analysisCache = new Map()
+let validateModulePromise
+
+const loadValidator = () => {
+    validateModulePromise ||= import('./lua-validate')
+    return validateModulePromise
+}
 
 const ensureAnalysis = request => {
     const cached = analysisCache.get(request.uri)
@@ -12,6 +17,7 @@ const ensureAnalysis = request => {
     const analysis = analyzeLua(request)
     analysisCache.set(request.uri, {
         version: request.version,
+        source: request.source,
         analysis,
     })
 
@@ -46,7 +52,16 @@ self.onmessage = async ({ data }) => {
     }
 
     if (type === 'validate') {
-        const response = await validateLuaSource(request.source, { version: request.version })
+        const cached = analysisCache.get(request.uri)
+        const source =
+            typeof request.source === 'string'
+                ? request.source
+                : cached && cached.version === request.version
+                    ? cached.source
+                    : ''
+
+        const { validateLuaSource } = await loadValidator()
+        const response = await validateLuaSource(source, { version: request.version })
         self.postMessage({
             type: 'validateResult',
             id,

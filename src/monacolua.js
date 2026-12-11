@@ -1,12 +1,41 @@
-import 'monaco-editor/features/register.all'
-import 'monaco-editor/languages/definitions/lua/register'
-import { languages, editor, MarkerSeverity } from 'monaco-editor/editor'
+import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching'
+import 'monaco-editor/editor/contrib/clipboard/browser/clipboard'
+import 'monaco-editor/editor/contrib/comment/browser/comment'
+import 'monaco-editor/editor/contrib/contextmenu/browser/contextmenu'
+import 'monaco-editor/editor/contrib/cursorUndo/browser/cursorUndo'
+import 'monaco-editor/features/find/register'
+import 'monaco-editor/editor/contrib/folding/browser/folding'
+import 'monaco-editor/editor/contrib/format/browser/formatActions'
+import 'monaco-editor/editor/contrib/gotoError/browser/gotoError'
+import 'monaco-editor/editor/contrib/hover/browser/hoverContribution'
+import 'monaco-editor/editor/contrib/indentation/browser/indentation'
+import 'monaco-editor/editor/contrib/lineSelection/browser/lineSelection'
+import 'monaco-editor/editor/contrib/linesOperations/browser/linesOperations'
+import 'monaco-editor/editor/contrib/multicursor/browser/multicursor'
+import 'monaco-editor/editor/contrib/snippet/browser/snippetController2'
+import 'monaco-editor/editor/contrib/suggest/browser/suggestController'
+import 'monaco-editor/editor/contrib/wordOperations/browser/wordOperations'
+import { conf as luaConf, language as luaGrammar } from 'monaco-editor/languages/definitions/lua/lua'
+import { languages, editor, KeyCode, KeyMod, MarkerSeverity } from 'monaco-editor/editor'
 import luaServiceWorker from './lua-service.worker?worker'
 import {
     mergeDiagnostics,
     mergeSyntaxDiagnostics,
     shouldApplyResponse,
 } from './lua-service-client'
+
+export { editor, KeyCode, KeyMod }
+
+let luaLanguageRegistered = false
+const registerLuaLanguage = () => {
+    if (luaLanguageRegistered) {
+        return
+    }
+    luaLanguageRegistered = true
+    languages.register({ id: 'lua', extensions: ['.lua'], aliases: ['Lua', 'lua'] })
+    languages.setLanguageConfiguration('lua', luaConf)
+    languages.setMonarchTokensProvider('lua', luaGrammar)
+}
 
 let luaFmtPromise
 let languageSetup
@@ -70,12 +99,19 @@ const toMarkerSeverity = severity => {
 
 class LuaLanguageService {
     constructor() {
-        this.worker = new luaServiceWorker({ name: 'Lua analysis worker', type: 'module' })
+        this.worker = null
         this.pending = new Map()
         this.nextRequestId = 0
         this.modelStates = new Map()
+    }
 
-        this.worker.onmessage = ({ data }) => {
+    ensureWorker() {
+        if (this.worker) {
+            return this.worker
+        }
+
+        const worker = new luaServiceWorker({ name: 'Lua analysis worker', type: 'module' })
+        worker.onmessage = ({ data }) => {
             const pending = this.pending.get(data.id)
             if (!pending) {
                 return
@@ -85,26 +121,31 @@ class LuaLanguageService {
             pending.resolve(data.response)
         }
 
-        this.worker.onerror = error => {
+        worker.onerror = error => {
             for (const pending of this.pending.values()) {
                 pending.reject(error)
             }
 
             this.pending.clear()
         }
+
+        this.worker = worker
+        return worker
     }
 
     dispose() {
-        this.worker.terminate()
+        this.worker?.terminate()
+        this.worker = null
         this.pending.clear()
     }
 
     callWorker(type, request) {
         const id = ++this.nextRequestId
+        const worker = this.ensureWorker()
 
         return new Promise((resolve, reject) => {
             this.pending.set(id, { resolve, reject })
-            this.worker.postMessage({ id, type, request })
+            worker.postMessage({ id, type, request })
         })
     }
 
@@ -164,11 +205,13 @@ class LuaLanguageService {
 
         window.clearTimeout(state.analyzeTimer)
         state.analyzeTimer = window.setTimeout(() => {
+            const version = model.getVersionId()
             const request = {
                 uri: model.uri.toString(),
-                version: model.getVersionId(),
+                version,
                 source: model.getValue(),
             }
+            state.lastSentVersion = version
 
             this.callWorker('analyze', request)
                 .then(response => {
@@ -193,10 +236,11 @@ class LuaLanguageService {
 
         state.validateTimer = window.setTimeout(() => {
             state.idleHandle = runWhenIdle(() => {
+                const version = model.getVersionId()
                 const request = {
                     uri: model.uri.toString(),
-                    version: model.getVersionId(),
-                    source: model.getValue(),
+                    version,
+                    ...(state.lastSentVersion === version ? {} : { source: model.getValue() }),
                 }
 
                 this.callWorker('validate', request)
@@ -308,6 +352,8 @@ class LuaLanguageService {
 }
 
 export const setUpLuaLanguage = () => {
+    registerLuaLanguage()
+
     if (languageSetup) {
         return languageSetup
     }

@@ -6,14 +6,17 @@
 
 html {
     overflow: hidden;
+    background: rgb(13, 16, 30);
 }
 
 html, body {
     margin: 0;
+    background: rgb(13, 16, 30);
+    color: white;
 }
 
 main {
-    font-family: "Cascadia Code";
+    font-family: "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     display: flex;
     align-items: stretch;
     height: 100vh;
@@ -21,7 +24,7 @@ main {
 }
 
 pre {
-    font-family: "Cascadia Code";
+    font-family: "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     margin: 0;
     padding: 0;
 }
@@ -35,6 +38,7 @@ pre {
 #editor {
     flex: 1;
     position: relative;
+    background: #1e1e1e;
 }
 
 #editor[data-ready="true"] .editor-loading,
@@ -48,8 +52,8 @@ pre {
     display: flex;
     align-items: center;
     justify-content: center;
-    color: white;
-    background: rgb(13, 16, 30);
+    color: #888888;
+    background: #1e1e1e;
 }
 
 .tip {
@@ -79,6 +83,10 @@ pre {
     margin-top: 1em;
     color: #888888;
     font-size: 0.85em;
+}
+
+.output-error {
+    color: #FF0000;
 }
 
 .github {

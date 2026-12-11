@@ -35,4 +35,18 @@ describe('lua runtime validation', () => {
             }),
         ])
     })
+
+    it('reuses validation state cleanly across alternating invalid and valid sources without executing code', async () => {
+        const invalid = await validateLuaSource('local = 123', { version: 1 })
+        expect(invalid.diagnostics).toHaveLength(1)
+        expect(invalid.version).toBe(1)
+
+        const valid = await validateLuaSource('while true do error("never runs") end', { version: 2 })
+        expect(valid.diagnostics).toEqual([])
+        expect(valid.version).toBe(2)
+
+        const invalidAgain = await validateLuaSource('return (1 +', { version: 3 })
+        expect(invalidAgain.diagnostics).toHaveLength(1)
+        expect(invalidAgain.version).toBe(3)
+    })
 })

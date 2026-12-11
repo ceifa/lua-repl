@@ -26,6 +26,16 @@ let monacoApi
 let runner
 let isRunning = false
 let luaLanguage
+let runningEl = null
+let outputPre = null
+
+const runWhenIdle = (task, timeout = 1500) => {
+    if ('requestIdleCallback' in window) {
+        return window.requestIdleCallback(task, { timeout })
+    }
+
+    return window.setTimeout(task, 50)
+}
 
 const loadSharedPaste = async () => {
     if (!window.pasteFetch) {
@@ -64,52 +74,79 @@ const formatBytes = (bytes) => {
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
+const appendOutputChunk = (text) => {
+    if (!outputPre) {
+        outputPre = document.createElement('pre')
+        outputPre.textContent = text
+        outputEl.appendChild(outputPre)
+        return
+    }
+
+    outputPre.appendChild(document.createTextNode('\n' + text))
+}
+
+const handleRunnerMessage = ({ data: { type, data } }) => {
+    if (runningEl) {
+        runningEl.remove()
+        runningEl = null
+    }
+
+    if (type === 'logBatch' || type === 'log') {
+        appendOutputChunk(data)
+    } else if (type === 'finished') {
+        outputEl.style.color = '#FFFFFF'
+        outputPre = null
+        isRunning = false
+        if (data) {
+            const statsEl = document.createElement('div')
+            statsEl.className = 'stats'
+            const parts = [formatDuration(data.duration)]
+            if (typeof data.memoryUsed === 'number') {
+                parts.push(formatBytes(data.memoryUsed))
+            }
+            statsEl.textContent = parts.join(' · ')
+            outputEl.appendChild(statsEl)
+        }
+    } else if (type === 'error') {
+        outputPre = null
+        const logEl = document.createElement('span')
+        logEl.className = 'output-error'
+        logEl.textContent = data
+        outputEl.appendChild(logEl)
+    } else if (type === 'clear') {
+        outputEl.textContent = ''
+        outputPre = null
+    }
+}
+
+const ensureRunner = () => {
+    if (!runner) {
+        runner = new Worker(new URL('./runner.js', import.meta.url), {
+            name: 'Lua runner',
+            type: 'module',
+        })
+        runner.onmessage = handleRunnerMessage
+    }
+
+    return runner
+}
+
+const warmupRunner = () => {
+    if (runner) {
+        return
+    }
+    ensureRunner().postMessage({ type: 'warmup' })
+}
+
 const createRunner = () => {
     if (runner && isRunning) {
         runner.terminate()
         runner = undefined
     }
 
-    if (!runner) {
-        runner = new Worker(new URL('./runner.js', import.meta.url), {
-            name: 'Lua runner',
-            type: 'module',
-        })
-    }
-
+    const worker = ensureRunner()
     isRunning = true
-
-    runner.onmessage = ({ data: { type, data } }) => {
-        document.getElementById('running')?.remove()
-
-        if (type === 'finished') {
-            outputEl.style.color = '#FFFFFF'
-            isRunning = false
-            if (data) {
-                const statsEl = document.createElement('div')
-                statsEl.className = 'stats'
-                const parts = [formatDuration(data.duration)]
-                if (typeof data.memoryUsed === 'number') {
-                    parts.push(formatBytes(data.memoryUsed))
-                }
-                statsEl.innerText = parts.join(' · ')
-                outputEl.appendChild(statsEl)
-            }
-        } else if (type === 'log') {
-            const logEl = document.createElement('pre')
-            logEl.innerText = data
-            outputEl.appendChild(logEl)
-        } else if (type === 'error') {
-            const logEl = document.createElement('span')
-            logEl.innerText = data
-            logEl.style.color = '#FF0000'
-            outputEl.appendChild(logEl)
-        } else if (type === 'clear') {
-            outputEl.innerHTML = ''
-        }
-    }
-
-    return runner
+    return worker
 }
 
 const stopLua = () => {
@@ -117,6 +154,8 @@ const stopLua = () => {
         runner.terminate()
         runner = undefined
         outputEl.style.color = '#FFFFFF'
+        outputPre = null
+        runningEl = null
         isRunning = false
     }
 }
@@ -127,7 +166,12 @@ const runLua = () => {
     }
 
     outputEl.style.color = '#888888'
-    outputEl.innerHTML = '<span id="running">Running...</span>'
+    outputEl.textContent = ''
+    outputPre = null
+    runningEl = document.createElement('span')
+    runningEl.id = 'running'
+    runningEl.textContent = 'Running...'
+    outputEl.appendChild(runningEl)
 
     createRunner().postMessage({
         type: 'execute',
@@ -158,7 +202,7 @@ const setEditorActions = () => {
         keybindings: [KeyMod.CtrlCmd | KeyCode.KeyS],
         run: async () => {
             try {
-                currentActionEl.innerText = 'Saving...'
+                currentActionEl.textContent = 'Saving...'
 
                 const res = await fetch('https://api.ceifa.dev/documents', {
                     method: 'POST',
@@ -171,10 +215,10 @@ const setEditorActions = () => {
                 }
 
                 await navigator.clipboard.writeText(location.href)
-                currentActionEl.innerText = 'Copied to clipboard'
+                currentActionEl.textContent = 'Copied to clipboard'
             } finally {
                 setTimeout(() => {
-                    currentActionEl.innerText = ''
+                    currentActionEl.textContent = ''
                 }, 3000)
             }
         },
@@ -182,13 +226,10 @@ const setEditorActions = () => {
 }
 
 const loadEditor = async () => {
-    const [monacoModule, luaLanguageModule] = await Promise.all([
-        import('monaco-editor/editor'),
-        import('./monacolua.js'),
-    ])
+    const monacoLuaModule = await import('./monacolua.js')
 
-    monacoApi = monacoModule
-    luaLanguage = luaLanguageModule.setUpLuaLanguage()
+    monacoApi = monacoLuaModule
+    luaLanguage = monacoLuaModule.setUpLuaLanguage()
 
     monacoEditor = monacoApi.editor.create(editorEl, {
         value: defaultScript,
@@ -207,6 +248,14 @@ const loadEditor = async () => {
     luaLanguage.attachToEditor(monacoEditor)
     editorEl.dataset.ready = 'true'
 
+    if (document.fonts?.ready) {
+        document.fonts.ready.then(() => {
+            monacoApi.editor.remeasureFonts()
+        })
+    }
+
+    runWhenIdle(warmupRunner)
+
     applySharedPaste().catch(err => {
         console.error(err)
     })
@@ -216,5 +265,5 @@ loadEditor().catch(err => {
     console.error(err)
     editorEl.dataset.failed = 'true'
     outputEl.style.color = '#FF0000'
-    outputEl.innerText = 'Failed to load editor.'
+    outputEl.textContent = 'Failed to load editor.'
 })

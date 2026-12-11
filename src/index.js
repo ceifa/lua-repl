@@ -1,4 +1,4 @@
-import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
+import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 import './assets/index.css'
 import defaultScript from './default.lua?raw'
 
@@ -183,7 +183,7 @@ const setEditorActions = () => {
 
 const loadEditor = async () => {
     const [monacoModule, luaLanguageModule] = await Promise.all([
-        import('monaco-editor/esm/vs/editor/editor.api.js'),
+        import('monaco-editor/editor'),
         import('./monacolua.js'),
     ])
 

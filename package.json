@@ -1,13 +1,14 @@
 {
   "name": "lua-repl",
+  "type": "module",
   "devDependencies": {
     "@types/luaparse": "^0.2.13",
     "lua-fmt": "2.6.0",
     "luaparse": "0.3.1",
-    "monaco-editor": "0.55.1",
-    "vite": "8.0.10",
-    "vitest": "^4.1.5",
-    "wasmoon": "2.0.0-next.0"
+    "monaco-editor": "0.58.0",
+    "vite": "8.4.2",
+    "vitest": "^5.1.2",
+    "wasmoon": "2.0.0-next.1"
   },
   "scripts": {
     "start": "vite",

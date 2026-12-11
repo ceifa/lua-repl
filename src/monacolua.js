@@ -1,5 +1,6 @@
-import 'monaco-editor/esm/vs/basic-languages/lua/lua.contribution.js'
-import { languages, editor, MarkerSeverity } from 'monaco-editor/esm/vs/editor/editor.api.js'
+import 'monaco-editor/features/register.all'
+import 'monaco-editor/languages/definitions/lua/register'
+import { languages, editor, MarkerSeverity } from 'monaco-editor/editor'
 import luaServiceWorker from './lua-service.worker?worker'
 import {
     mergeDiagnostics,

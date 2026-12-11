@@ -1,14 +1,14 @@
 import wasmFile from 'wasmoon/dist/glue.wasm?url'
-import { Lua } from 'wasmoon'
+import { LuaRuntime } from 'wasmoon'
 import { registerRuntimeHelpers } from './lua-runtime'
 
-const luaPromise = Lua.load({ wasmFile })
+const luaPromise = LuaRuntime.load({ wasmFile })
 
 const execute = async (luaCode) => {
     console.clear()
 
     const lua = await luaPromise
-    const state = lua.createState({ traceAllocations: true })
+    const state = lua.createState({ memory: { trace: true } })
     const startTime = performance.now()
     let memoryUsed
     try {
@@ -35,11 +35,11 @@ const execute = async (luaCode) => {
     } finally {
         const duration = performance.now() - startTime
         try {
-            memoryUsed = state.global.getMemoryUsed()
+            memoryUsed = state.memory?.used
         } catch {
             // ignore — state may be in a bad shape
         }
-        state.global.close()
+        state.close()
         self.postMessage({ type: 'finished', data: { duration, memoryUsed } });
     }
 };

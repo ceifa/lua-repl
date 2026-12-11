@@ -1,22 +1,19 @@
-import { decorateFunction } from 'wasmoon'
+import { raw } from 'wasmoon'
 
 export const registerRuntimeHelpers = (state, handlers = {}) => {
     const { onLog = () => {}, onClear = () => {} } = handlers
 
-    state.global.set('print', decorateFunction((thread, argsQuantity) => {
+    state.set('print', raw((thread, argCount) => {
         const values = []
-        for (let i = 1; i <= argsQuantity; i++) {
+        for (let i = 1; i <= argCount; i++) {
             values.push(thread.indexToString(i))
         }
 
         onLog(values)
-    }, {
-        receiveArgsQuantity: true,
-        receiveThread: true,
+        return 0
     }))
 
-    state.global.set('clear', () => {
+    state.set('clear', () => {
         onClear()
     })
 }
-

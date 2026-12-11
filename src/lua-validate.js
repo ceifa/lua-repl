@@ -1,11 +1,11 @@
 import wasmFile from 'wasmoon/dist/glue.wasm?url'
-import { Lua } from 'wasmoon'
+import { LuaRuntime } from 'wasmoon'
 import { registerRuntimeHelpers } from './lua-runtime'
 
 let luaPromise
 
 const getLua = () => {
-    luaPromise ||= Lua.load({ wasmFile })
+    luaPromise ||= LuaRuntime.load({ wasmFile })
     return luaPromise
 }
 
@@ -58,7 +58,7 @@ export const validateLuaSource = async (source, options = {}) => {
 
     try {
         registerRuntimeHelpers(state)
-        state.global.set('__editor_source', source)
+        state.set('__editor_source', source)
         const compileError = state.doStringSync('local _, err = load(__editor_source, "editor"); return err')
 
         if (compileError) {
@@ -100,6 +100,6 @@ export const validateLuaSource = async (source, options = {}) => {
             ],
         }
     } finally {
-        state.global.close()
+        state.close()
     }
 }

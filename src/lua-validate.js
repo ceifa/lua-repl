@@ -1,12 +1,13 @@
 import wasmFile from 'wasmoon/dist/glue.wasm?url'
 import { LuaRuntime } from 'wasmoon'
-import { registerRuntimeHelpers } from './lua-runtime'
 
-let luaPromise
+let validatorStatePromise
 
-const getLua = () => {
-    luaPromise ||= LuaRuntime.load({ wasmFile })
-    return luaPromise
+const getValidatorState = () => {
+    validatorStatePromise ||= LuaRuntime.load({ wasmFile, fs: 'none' }).then(lua =>
+        lua.createState({ libs: false, inject: false })
+    )
+    return validatorStatePromise
 }
 
 const clampLine = (line, totalLines) => Math.min(Math.max(line, 1), Math.max(totalLines, 1))
@@ -53,32 +54,10 @@ const parseRuntimeError = (source, message) => {
 }
 
 export const validateLuaSource = async (source, options = {}) => {
-    const lua = await getLua()
-    const state = lua.createState()
+    const state = await getValidatorState()
 
     try {
-        registerRuntimeHelpers(state)
-        state.set('__editor_source', source)
-        const compileError = state.doStringSync('local _, err = load(__editor_source, "editor"); return err')
-
-        if (compileError) {
-            const parsed = parseRuntimeError(source, String(compileError))
-            return {
-                version: options.version,
-                diagnostics: [
-                    {
-                        severity: 'error',
-                        code: 'runtime-syntax',
-                        message: parsed.message,
-                        startLineNumber: parsed.line,
-                        startColumn: parsed.startColumn,
-                        endLineNumber: parsed.line,
-                        endColumn: parsed.endColumn,
-                    },
-                ],
-            }
-        }
-
+        state.loadString(source, { name: 'editor' })
         return {
             version: options.version,
             diagnostics: [],
@@ -100,6 +79,10 @@ export const validateLuaSource = async (source, options = {}) => {
             ],
         }
     } finally {
-        state.close()
+        try {
+            state.setTop(0)
+        } catch {
+            validatorStatePromise = undefined
+        }
     }
 }

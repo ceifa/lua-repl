@@ -119,40 +119,57 @@ const createDiagnostic = (severity, message, start, end, code) => ({
     ...toMarkerRange(start, end),
 })
 
-const getOffsetAtPosition = (source, position) =>
-    source
-        .split('\n')
-        .slice(0, position.lineNumber - 1)
-        .reduce((total, line) => total + line.length + 1, 0) + (position.column - 1)
+const getOffsetAtPosition = (source, position) => {
+    let line = 1
+    let offset = 0
+    const targetLine = position.lineNumber
+
+    while (line < targetLine) {
+        const nextNewline = source.indexOf('\n', offset)
+        if (nextNewline === -1) {
+            return source.length
+        }
+        offset = nextNewline + 1
+        line += 1
+    }
+
+    return Math.min(offset + (position.column - 1), source.length)
+}
+
+const getLinePrefixAtOffset = (source, offset) => {
+    const lastNewline = source.lastIndexOf('\n', offset - 1)
+    return source.slice(lastNewline + 1, offset)
+}
 
 const sanitizeSourceForCompletion = (source, position) => {
     const offset = getOffsetAtPosition(source, position)
-    const prefix = source.slice(0, offset)
-    const suffix = source.slice(offset)
-    const linePrefix = prefix.split('\n').at(-1) || ''
+    const linePrefix = getLinePrefixAtOffset(source, offset)
     const match = linePrefix.match(/([A-Za-z_][\w]*(?:[.:][A-Za-z_][\w]*)*[.:])$/)
 
     if (!match) {
         return source
     }
 
-    return prefix.slice(0, prefix.length - match[1].length) + ' '.repeat(match[1].length) + suffix
+    const matchLen = match[1].length
+    return source.slice(0, offset - matchLen) + ' '.repeat(matchLen) + source.slice(offset)
 }
 
 const isNode = value => Boolean(value && typeof value === 'object' && typeof value.type === 'string')
 
 const forEachChildNode = (node, visit) => {
-    for (const [key, value] of Object.entries(node)) {
+    for (const key in node) {
         if (key === 'loc' || key === 'range') {
             continue
         }
 
+        const value = node[key]
         if (Array.isArray(value)) {
-            value.forEach(entry => {
+            for (let index = 0; index < value.length; index += 1) {
+                const entry = value[index]
                 if (isNode(entry)) {
                     visit(entry)
                 }
-            })
+            }
             continue
         }
 
@@ -228,27 +245,49 @@ const inferValueDescriptor = (node, fallbackKind = 'value') => {
     }
 }
 
-const getEnvironmentDescriptor = (name, environment = LUA_ENVIRONMENT_MANIFEST) => {
-    const global = environment.globals[name]
-    if (!global) {
-        return undefined
+const environmentCache = new WeakMap()
+
+const getEnvironmentCache = environment => {
+    let cached = environmentCache.get(environment)
+    if (cached) {
+        return cached
     }
 
-    let descriptor = cloneDescriptor(global)
+    const descriptors = new Map()
+    const suggestions = []
 
-    if (descriptor.table && environment.tables[descriptor.table]) {
-        descriptor = mergeDescriptor(
-            descriptor,
-            createDescriptor('table', {
-                members: cloneDescriptor({ members: environment.tables[descriptor.table].members }).members,
-                documentation: environment.tables[descriptor.table].documentation,
-                readonly: descriptor.readonly,
-            })
-        )
+    for (const [name, global] of Object.entries(environment.globals)) {
+        let descriptor = cloneDescriptor(global)
+        if (descriptor.table && environment.tables[descriptor.table]) {
+            const tableDef = environment.tables[descriptor.table]
+            descriptor = mergeDescriptor(
+                descriptor,
+                createDescriptor('table', {
+                    members: cloneDescriptor({ members: tableDef.members }).members,
+                    documentation: tableDef.documentation,
+                    readonly: descriptor.readonly,
+                })
+            )
+        }
+
+        descriptors.set(name, descriptor)
+        suggestions.push({
+            label: name,
+            kind: descriptor.kind === 'parameter' ? 'variable' : descriptor.kind,
+            insertText: name,
+            detail: descriptor.signature || descriptor.documentation || descriptor.kind,
+            documentation: descriptor.documentation,
+            sortText: `3-${name}`,
+        })
     }
 
-    return descriptor
+    cached = { descriptors, suggestions }
+    environmentCache.set(environment, cached)
+    return cached
 }
+
+const getEnvironmentDescriptor = (name, environment = LUA_ENVIRONMENT_MANIFEST) =>
+    getEnvironmentCache(environment).descriptors.get(name)
 
 const resolveScopeAtPosition = (scope, position) => {
     if (!isPositionWithin(position, scope.start, scope.end)) {
@@ -263,6 +302,24 @@ const resolveScopeAtPosition = (scope, position) => {
     }
 
     return scope
+}
+
+const findVisibleLocal = (scope, name, position) => {
+    let current = scope
+
+    while (current) {
+        const locals = current.locals
+        for (let index = locals.length - 1; index >= 0; index -= 1) {
+            const local = locals[index]
+            if (local.name === name && comparePosition(local.visibleFrom, position) <= 0) {
+                return local
+            }
+        }
+
+        current = current.parent
+    }
+
+    return undefined
 }
 
 const collectVisibleLocals = (scope, position) => {
@@ -284,9 +341,9 @@ const collectVisibleLocals = (scope, position) => {
 }
 
 const resolveSymbolDescriptor = (analysis, name, scope, position) => {
-    const visibleLocals = collectVisibleLocals(scope, position)
-    if (visibleLocals.has(name)) {
-        return visibleLocals.get(name)
+    const visibleLocal = findVisibleLocal(scope, name, position)
+    if (visibleLocal) {
+        return visibleLocal
     }
 
     if (analysis.globals.has(name)) {
@@ -659,9 +716,16 @@ const inspectExpression = (analysis, node, scope, parent = null) => {
 
 const analyzeWithAst = (analysis, ast) => {
     let scopeId = 0
-    const lines = analysis.source.split('\n')
-    const totalLines = lines.length
-    const lastLineLength = lines.at(-1)?.length || 0
+    const source = analysis.source
+    let totalLines = 1
+    let lastNewline = -1
+    let newlineIndex = source.indexOf('\n')
+    while (newlineIndex !== -1) {
+        totalLines += 1
+        lastNewline = newlineIndex
+        newlineIndex = source.indexOf('\n', newlineIndex + 1)
+    }
+    const lastLineLength = source.length - (lastNewline + 1)
     const rootScope = createScope(
         scopeId,
         createPosition(1, 0),
@@ -691,7 +755,7 @@ const analyzeWithAst = (analysis, ast) => {
 
     const attachAssignmentTarget = (target, descriptor, scope, position) => {
         if (target.type === 'Identifier') {
-            const local = collectVisibleLocals(scope, position).get(target.name)
+            const local = findVisibleLocal(scope, target.name, position)
             if (local) {
                 attachDescriptorToSymbol(local, descriptor)
                 return
@@ -713,7 +777,7 @@ const analyzeWithAst = (analysis, ast) => {
 
         const rootName = chain.segments[0]
         const baseDescriptor =
-            collectVisibleLocals(scope, position).get(rootName) ||
+            findVisibleLocal(scope, rootName, position) ||
             analysis.globals.get(rootName) ||
             ensureUserGlobal(analysis, rootName, position, 'table')
 
@@ -887,10 +951,11 @@ const analyzeWithAst = (analysis, ast) => {
 
                 for (const variable of node.variables || []) {
                     if (variable.type === 'Identifier') {
-                        const local = collectVisibleLocals(
+                        const local = findVisibleLocal(
                             currentScope,
+                            variable.name,
                             makePosition(variable.loc.start)
-                        ).get(variable.name)
+                        )
                         if (!local) {
                             recordReadonlyWrite(analysis, variable.name, makePosition(variable.loc.start))
                         }
@@ -1019,8 +1084,7 @@ export const createCompletionItems = (analysis, position) => {
     const cursor = createPosition(position.lineNumber, position.column - 1)
     const scope = analysis.rootScope ? resolveScopeAtPosition(analysis.rootScope, cursor) : undefined
     const offset = getOffsetAtPosition(sourceText, position)
-    const textBeforeCursor = sourceText.slice(0, offset)
-    const linePrefix = textBeforeCursor.split('\n').at(-1) || ''
+    const linePrefix = getLinePrefixAtOffset(sourceText, offset)
 
     if (/--.*$/.test(linePrefix)) {
         return []
@@ -1092,8 +1156,8 @@ export const createCompletionItems = (analysis, position) => {
         pushSymbolSuggestion(name, symbol, 2)
     }
 
-    for (const [name] of Object.entries(analysis.environment.globals)) {
-        pushSymbolSuggestion(name, getEnvironmentDescriptor(name, analysis.environment), 3)
+    for (const item of getEnvironmentCache(analysis.environment).suggestions) {
+        pushSuggestion(item)
     }
 
     for (const item of baseCompletions) {
